@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"siagateks-backend/config"
@@ -9,14 +10,18 @@ import (
 	"siagateks-backend/repositories"
 	"siagateks-backend/routes"
 	"siagateks-backend/services"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/logger"
+	"github.com/joho/godotenv"
 )
 
 func main() {
-	dsn := getEnv("POSTGRES_DSN", "postgresql://postgres:[YOUR-PASSWORD]@db.hkaaagsbcnqiehxccaoo.supabase.co:5432/postgres?sslmode=require")
+	_ = godotenv.Overload()
+
+	dsn := getPostgresDSN()
 	mlEndpoint := getEnv("ML_SERVICE_URL", "http://127.0.0.1:8000/api/v1/analyze")
 	jwtSecret := getEnv("JWT_SECRET", "siagateks-secret-key")
 	port := getEnv("APP_PORT", "3000")
@@ -68,4 +73,102 @@ func getEnv(key, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func getPostgresDSN() string {
+	raw := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
+	if raw != "" {
+		return normalizePostgresDSN(raw)
+	}
+
+	host := getEnv("POSTGRES_HOST", "db.hkaaagsbcnqiehxccaoo.supabase.co")
+	port := getEnv("POSTGRES_PORT", "5432")
+	user := getEnv("POSTGRES_USER", "postgres")
+	password := os.Getenv("POSTGRES_PASSWORD")
+	dbname := getEnv("POSTGRES_DB", "postgres")
+	sslmode := getEnv("POSTGRES_SSLMODE", "require")
+
+	return fmt.Sprintf(
+		"host=%s user=%s password=%s dbname=%s port=%s sslmode=%s",
+		host,
+		user,
+		password,
+		dbname,
+		port,
+		sslmode,
+	)
+}
+
+func normalizePostgresDSN(raw string) string {
+	if !strings.HasPrefix(raw, "postgresql://") && !strings.HasPrefix(raw, "postgres://") {
+		return raw
+	}
+
+	idx := strings.Index(raw, "://")
+	if idx == -1 {
+		return raw
+	}
+
+	rest := raw[idx+3:]
+	at := strings.LastIndex(rest, "@")
+	if at == -1 {
+		return raw
+	}
+
+	userInfo := rest[:at]
+	hostAndPath := rest[at+1:]
+
+	colon := strings.Index(userInfo, ":")
+	if colon == -1 {
+		return raw
+	}
+
+	user := userInfo[:colon]
+	password := userInfo[colon+1:]
+
+	hostPortAndDB := hostAndPath
+	query := ""
+	if q := strings.Index(hostAndPath, "?"); q >= 0 {
+		hostPortAndDB = hostAndPath[:q]
+		query = hostAndPath[q+1:]
+	}
+
+	hostPort := hostPortAndDB
+	dbname := "postgres"
+	if slash := strings.Index(hostPortAndDB, "/"); slash >= 0 {
+		hostPort = hostPortAndDB[:slash]
+		if slash+1 < len(hostPortAndDB) {
+			dbname = hostPortAndDB[slash+1:]
+		}
+	}
+
+	host := hostPort
+	port := "5432"
+	if p := strings.LastIndex(hostPort, ":"); p > 0 {
+		host = hostPort[:p]
+		if p+1 < len(hostPort) {
+			port = hostPort[p+1:]
+		}
+	}
+
+	sslmode := "require"
+	for _, part := range strings.Split(query, "&") {
+		if strings.HasPrefix(part, "sslmode=") {
+			value := strings.TrimPrefix(part, "sslmode=")
+			if value != "" {
+				sslmode = value
+			}
+			break
+		}
+	}
+
+	return fmt.Sprintf(
+		"host=%s user=%s password=%s dbname=%s port=%s sslmode=%s",
+		host,
+		user,
+		password,
+		dbname,
+		port,
+		sslmode,
+	)
 }
